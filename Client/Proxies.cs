@@ -7,13 +7,8 @@
 
 using EFT;
 using EFT.InventoryLogic;
-using EFT.Visual;
-using EFT.UI;
-using EFT.UI.WeaponModding;
 using SevenBoldPencil.Common;
 using System.Collections.Generic;
-using UnityEngine;
-using UnityEngine.UI;
 
 namespace SevenBoldPencil.TargetDummies
 {
