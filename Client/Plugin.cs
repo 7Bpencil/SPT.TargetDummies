@@ -117,6 +117,7 @@ namespace SevenBoldPencil.TargetDummies
 	[BepInDependency(BlackDivisionGUID, BepInDependency.DependencyFlags.SoftDependency)]
 	[BepInDependency(RuafGUID, BepInDependency.DependencyFlags.SoftDependency)]
 	[BepInDependency(UntarGUID, BepInDependency.DependencyFlags.SoftDependency)]
+    [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BaseUnityPlugin
     {
 		public const string BlackDivisionGUID = "com.blackdiv.tacticaltoaster";
@@ -144,6 +145,8 @@ namespace SevenBoldPencil.TargetDummies
 
 		public HashSet<MannequinType> MissingTypes;
 		public Dictionary<LocalPlayer, MannequinData> Mannequins;
+
+        public bool IsFikaSupportEnabled;
 
         private void Awake()
         {
@@ -191,6 +194,8 @@ namespace SevenBoldPencil.TargetDummies
 			}
 
 			Mannequins = new();
+
+			IsFikaSupportEnabled = Chainloader.PluginInfos.ContainsKey("com.fika.core");
 
 			new Patch_HideoutController_HideoutAwake().Enable();
 			new Patch_GameWorld_DestroyAllLoot().Enable();
@@ -259,11 +264,19 @@ namespace SevenBoldPencil.TargetDummies
 			// something is not initalized properly, so for now just force rendering on
 
 			// TODO have to manually update player culling toggle?
-			var playerCulling = botPlayer.GetField<LocalPlayer, OfflinePlayerCulling>("botPlayerCulling");
+			var playerCulling = new LocalPlayer_Proxy(botPlayer).botPlayerCulling;
 			playerCulling.SetMode(BasePlayerCulling.EMode.Visible);
 
 			// take weapon in hands
 			botPlayer.SetSlotItem(EquipmentSlot.FirstPrimaryWeapon, (_) => {});
+
+			// fika tries to avoid armor recalculation, but this means armor on
+			// base game player classes (aka LocalPlayer) do not get calculated at all,
+			// so trigger recalculation manually
+	        if (IsFikaSupportEnabled)
+			{
+				RecalculateEquippedArmorComponents(botPlayer);
+			}
 
 			Mannequins[botPlayer] = data;
 
@@ -273,6 +286,14 @@ namespace SevenBoldPencil.TargetDummies
 				Logger.LogError(e);
 			}
 		}
+
+	    public static void RecalculateEquippedArmorComponents(Player player)
+	    {
+			var _preAllocatedArmorComponents = new Player_Proxy(player)._preAllocatedArmorComponents;
+	        _preAllocatedArmorComponents.Clear();
+	        player.Inventory.GetPutOnArmorsNonAlloc(_preAllocatedArmorComponents);
+	        player.RecalculateEquipmentParams();
+	    }
 
 		public async Task<Profile> GenerateProfile(IEftSession session, Profile playerProfile, MannequinType mannequinType)
 		{
@@ -681,18 +702,4 @@ namespace SevenBoldPencil.TargetDummies
 			Mannequins.Clear();
 		}
     }
-
-    public static class R
-    {
-        public static V GetField<T, V>(this T instance, string fieldName)
-        {
-            return (V)AccessTools.Field(typeof(T), fieldName).GetValue(instance);
-        }
-
-        public static V GetField<T, V>(string fieldName)
-        {
-            return (V)AccessTools.Field(typeof(T), fieldName).GetValue(null);
-        }
-    }
-
 }
