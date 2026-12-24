@@ -7,20 +7,19 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <Reference Include="0Harmony" />
-    <Reference Include="spt-reflection" />
-    <Reference Include="Assembly-CSharp" />
-    <Reference Include="BepInEx" />
-    <Reference Include="Comfort" />
-    <Reference Include="DOTween" />
-    <Reference Include="Newtonsoft.Json" />
-    <Reference Include="Sirenix.Serialization" />
-    <Reference Include="UnityEngine" />
-    <Reference Include="UnityEngine.AssetBundleModule" />
-    <Reference Include="UnityEngine.CoreModule" />
-    <Reference Include="UnityEngine.ImageConversionModule" />
-    <Reference Include="UnityEngine.InputLegacyModule" />
-    <Reference Include="UnityEngine.PhysicsModule" />
+    <Reference Include="$(BepInExCorePath)\0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)\BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)\BepInEx.Unity.Common.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)\BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)\Il2CppInterop.Common.dll" Private="false" />
+    <Reference Include="$(BepInExCorePath)\Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(SPTPluginsPath)\SPTushonka.Reflection.dll" Private="false" />
+    <!-- game types inherit across many interop assemblies, so all of them are referenced -->
+    <Reference Include="$(InteropPath)\*.dll" Private="false" />
+  </ItemGroup>
+
+  <ItemGroup Condition="Exists('$(Il2CppAnalyzerDir)')">
+    <Analyzer Include="$(Il2CppAnalyzerDir)\*.dll" />
   </ItemGroup>
 
 </Project>

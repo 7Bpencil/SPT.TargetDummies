@@ -6,19 +6,21 @@
 //
 
 using BepInEx;
-using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using Comfort.Common;
 using Diz.Jobs;
 using EFT;
 using EFT.AssetsManager;
 using EFT.InventoryLogic;
 using EFT.Hideout;
+using Il2CppInterop.Runtime.InteropTypes.Arrays;
+using JsonType;
+using SPTushonka.Reflection.Il2Cpp;
 using System;
 using System.Collections;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading.Tasks;
 using UnityEngine;
 
@@ -87,16 +89,11 @@ namespace SevenBoldPencil.TargetDummies
 
 		Partisan,
 
-		BlackDivisionAssault,
+		BlackDivision,
 		BlackDivisionWedge,
-		BlackDivisionIcebreakerRaider,
 
-        RuafRifleman,
-        RuafSeniorRifleman,
-        RuafAutorifleman,
-        RuafMarksman,
-        RuafMachinegunner,
-        RemnantRifleman,
+		Ruaf,
+		RuafSniper,
 
         UntarRifleman,
         UntarSquadLeader,
@@ -109,16 +106,19 @@ namespace SevenBoldPencil.TargetDummies
 		ConfigEntry<MannequinType> Type
 	);
 
-    [BepInPlugin("7Bpencil.TargetDummies", "7Bpencil.TargetDummies", "0.3.1")]
+	public readonly record struct Mannequin
+	(
+		LocalPlayer Player,
+		MannequinData Data
+	);
+
+    [BepInPlugin("7Bpencil.TargetDummies", "7Bpencil.TargetDummies", "1.0.0")]
+	[BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.HardDependency)]
 	[BepInDependency("com.morebotsapi.tacticaltoaster", BepInDependency.DependencyFlags.SoftDependency)]
-	[BepInDependency(BlackDivisionGUID, BepInDependency.DependencyFlags.SoftDependency)]
-	[BepInDependency(RuafGUID, BepInDependency.DependencyFlags.SoftDependency)]
 	[BepInDependency(UntarGUID, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
-    public class Plugin : BaseUnityPlugin
+    public class Plugin : BasePlugin
     {
-		public const string BlackDivisionGUID = "com.blackdiv.tacticaltoaster";
-		public const string RuafGUID = "com.ruafcomehome.tacticaltoaster";
 		public const string UntarGUID = "com.untargh.tacticaltoaster";
 
         public static Plugin Instance;
@@ -141,14 +141,22 @@ namespace SevenBoldPencil.TargetDummies
 		public ConfigEntry<float> Mannequin_Health_Leg;
 
 		public HashSet<MannequinType> MissingTypes;
-		public Dictionary<LocalPlayer, MannequinData> Mannequins;
+
+		// keyed by il2cpp object pointer, because the same game object
+		// can be represented by several different managed wrappers
+		public Dictionary<IntPtr, Mannequin> Mannequins;
+
+		public CoroutineRunner Runner;
 
         public bool IsFikaSupportEnabled;
 
-        private void Awake()
+        public override void Load()
         {
             Instance = this;
-			LoggerInstance = Logger;
+			LoggerInstance = Log;
+
+			Il2CppInjection.RegisterAll(typeof(Plugin).Assembly, Log);
+			Runner = AddComponent<CoroutineRunner>();
 
 			CloseLeftMannequinType = Config.Bind<MannequinType>("Close", "Left Mannequin Type", MannequinType.Scav, new ConfigDescription("", null, new ConfigurationManagerAttributes { Order = 3 }));
 			CloseMiddleMannequinType = Config.Bind<MannequinType>("Close", "Middle Mannequin Type", MannequinType.Scav, new ConfigDescription("", null, new ConfigurationManagerAttributes { Order = 2 }));
@@ -168,22 +176,7 @@ namespace SevenBoldPencil.TargetDummies
 
 			MissingTypes = new();
 
-			if (!Chainloader.PluginInfos.ContainsKey(BlackDivisionGUID))
-			{
-				MissingTypes.Add(MannequinType.BlackDivisionAssault);
-				MissingTypes.Add(MannequinType.BlackDivisionWedge);
-				MissingTypes.Add(MannequinType.BlackDivisionIcebreakerRaider);
-			}
-			if (!Chainloader.PluginInfos.ContainsKey(RuafGUID))
-			{
-		        MissingTypes.Add(MannequinType.RuafRifleman);
-		        MissingTypes.Add(MannequinType.RuafSeniorRifleman);
-		        MissingTypes.Add(MannequinType.RuafAutorifleman);
-		        MissingTypes.Add(MannequinType.RuafMarksman);
-		        MissingTypes.Add(MannequinType.RuafMachinegunner);
-		        MissingTypes.Add(MannequinType.RemnantRifleman);
-			}
-			if (!Chainloader.PluginInfos.ContainsKey(UntarGUID))
+			if (!IL2CPPChainloader.Instance.Plugins.ContainsKey(UntarGUID))
 			{
 		        MissingTypes.Add(MannequinType.UntarRifleman);
 		        MissingTypes.Add(MannequinType.UntarSquadLeader);
@@ -192,13 +185,14 @@ namespace SevenBoldPencil.TargetDummies
 
 			Mannequins = new();
 
-			IsFikaSupportEnabled = Chainloader.PluginInfos.ContainsKey("com.fika.core");
+			IsFikaSupportEnabled = IL2CPPChainloader.Instance.Plugins.ContainsKey("com.fika.core");
 
 			new Patch_HideoutController_HideoutAwake().Enable();
 			new Patch_GameWorld_DestroyAllLoot().Enable();
 			new Patch_CorpseRagdoll_Start().Enable();
 			new Patch_HideoutAreaTrigger_OnTriggerExit().Enable();
 			new Patch_TarkovApplication_HideoutController_UnloadHideout().Enable();
+			new Patch_Player_SetCustomSettings().Enable();
         }
 
 		public async Task SpawnBot(MannequinData data)
@@ -211,8 +205,12 @@ namespace SevenBoldPencil.TargetDummies
                 return;
             }
 
-			var hideoutController = tarkovApplication.HideoutControllerAccess;
-			var hideoutGame = hideoutController.task_0.Result.Value;
+			var hideoutGame = Singleton<AbstractGame>.Instance?.TryCast<HideoutGame>();
+			if (hideoutGame == null)
+			{
+				return;
+			}
+
 			var hideoutGameWorld = hideoutGame.GameWorld;
 			var localPlayerPosition = new Vector3(-2.5263f, 0f, 9.3481f);
 
@@ -222,11 +220,11 @@ namespace SevenBoldPencil.TargetDummies
 			(
 				ObjectsFactory.PoolsCategory.Raid,
 				ObjectsFactory.AssemblyType.Local,
-				botPlayerProfile.GetAllPrefabPaths(true).ToArray<ResourceKey>(),
+				botPlayerProfile.GetAllPrefabPaths(true).ToManagedList().ToIl2CppList().Cast<Il2CppSystem.Collections.Generic.ICollection<ResourceKey>>(),
 				JobYieldPriority.General,
 				null,
 				ObjectsFactory.DefaultCancellationToken
-			);
+			).AsManaged();
 
 			var botPlayerId = hideoutGame.NextPlayerId();
 			var rotation = Quaternion.LookRotation((localPlayerPosition - data.Position).normalized);
@@ -246,26 +244,30 @@ namespace SevenBoldPencil.TargetDummies
 				armsUpdateMode: Player.EUpdateMode.Auto,
 				bodyUpdateMode: Player.EUpdateMode.Auto,
 				characterControllerMode: AppEnvironment.Config.CharacterController.BotPlayerMode,
-				getSensitivity: new Func<float>(LocalGame.CG_Class1642.CG_Class1642.method_4),
-				getAimingSensitivity: new Func<float>(LocalGame.CG_Class1642.CG_Class1642.method_5),
+				getSensitivity: new Func<float>(GetSensitivity),
+				getAimingSensitivity: new Func<float>(GetSensitivity),
 				statisticsManager: new DumbStatisticsManager(),
 				filter: ThirdPersonCustomizationFilter.Default,
 				session: null,
 				localMode: ELocalMode.TRAINING,
 				isYourPlayer: false,
 				isBot: true
-			);
+			).AsManaged();
+
+			if (botPlayer.CustomAudioSettings == null)
+			{
+				Log.LogError($"{data.Type.Value} has no CustomAudioSettings, it will not take damage");
+			}
 
 			// TODO for some reason clothes skinned mesh renderers have enabled forceRenderingOff,
 			// I guess culling component thinks that they are not in camera view because
 			// something is not initalized properly, so for now just force rendering on
 
 			// TODO have to manually update player culling toggle?
-			var playerCulling = new LocalPlayer_Proxy(botPlayer).botPlayerCulling;
-			playerCulling.SetMode(BasePlayerCulling.EMode.Visible);
+			botPlayer.botPlayerCulling.SetMode(BasePlayerCulling.EMode.Visible);
 
 			// take weapon in hands
-			botPlayer.SetSlotItem(EquipmentSlot.FirstPrimaryWeapon, (_) => {});
+			botPlayer.SetSlotItem(EquipmentSlot.FirstPrimaryWeapon, new Action<Result<IHandsController>>((_) => {}));
 
 			// fika tries to avoid armor recalculation, but this means armor on
 			// base game player classes (aka LocalPlayer) do not get calculated at all,
@@ -275,18 +277,37 @@ namespace SevenBoldPencil.TargetDummies
 				RecalculateEquippedArmorComponents(botPlayer);
 			}
 
-			Mannequins[botPlayer] = data;
+			Mannequins[botPlayer.Pointer] = new(botPlayer, data);
 
 			}
 			catch (Exception e)
 			{
-				Logger.LogError(e);
+				Log.LogError(e);
 			}
+		}
+
+		// Don't check for HideoutGameWorld type instead: fika patches generic GameWorld.Create<ClientLocalGameWorld>,
+		// il2cpp shares its body with GameWorld.Create<HideoutGameWorld>, and the original is then always called with
+		// the patched type argument, so with fika installed hideout world is a plain ClientLocalGameWorld
+		public static bool IsHideoutWorld(GameWorld gameWorld)
+		{
+			var hideoutGame = Singleton<AbstractGame>.Instance?.TryCast<HideoutGame>();
+			if (hideoutGame == null || gameWorld == null)
+			{
+				return false;
+			}
+
+			return hideoutGame.GameWorld == gameWorld;
+		}
+
+		public static float GetSensitivity()
+		{
+			return 1f;
 		}
 
 	    public static void RecalculateEquippedArmorComponents(Player player)
 	    {
-			var _preAllocatedArmorComponents = new Player_Proxy(player)._preAllocatedArmorComponents;
+			var _preAllocatedArmorComponents = player._preAllocatedArmorComponents;
 	        _preAllocatedArmorComponents.Clear();
 	        player.Inventory.GetPutOnArmorsNonAlloc(_preAllocatedArmorComponents);
 	        player.RecalculateEquipmentParams();
@@ -342,7 +363,7 @@ namespace SevenBoldPencil.TargetDummies
 			return profile;
 		}
 
-		public void CloneEquipment(Slot[] targetSlots, Slot[] sourceSlots)
+		public void CloneEquipment(Il2CppReferenceArray<Slot> targetSlots, Il2CppReferenceArray<Slot> sourceSlots)
 		{
 			for (var i = 0; i < targetSlots.Length && i < sourceSlots.Length; i++)
 			{
@@ -365,7 +386,8 @@ namespace SevenBoldPencil.TargetDummies
 			}
 
 			var mannequinItem = equipmentPresetsStand.Slots[mannequinIndex].ContainedItem;
-			if (mannequinItem == null || mannequinItem is not CompoundItem mannequin)
+			var mannequin = mannequinItem?.TryCast<CompoundItem>();
+			if (mannequin == null)
 			{
 				return new(profileDescriptor);
 			}
@@ -395,7 +417,7 @@ namespace SevenBoldPencil.TargetDummies
 			};
 		}
 
-		public static Dictionary<EBodyModelPart, MongoID> CloneCustomization(Profile profile)
+		public static Il2CppSystem.Collections.Generic.Dictionary<EBodyModelPart, MongoID> CloneCustomization(Profile profile)
 		{
 			// probably no need to clone profile.Customization,
 			// we could just return it itself, but lets be safe
@@ -403,23 +425,23 @@ namespace SevenBoldPencil.TargetDummies
 			var source = profile.Customization;
 			return new()
 			{
-			    { EBodyModelPart.Head, source[EBodyModelPart.Head] },
-			    { EBodyModelPart.Body, source[EBodyModelPart.Body] },
-			    { EBodyModelPart.Feet, source[EBodyModelPart.Feet] },
-			    { EBodyModelPart.Hands, source[EBodyModelPart.Hands] },
-			    { EBodyModelPart.Voice, source[EBodyModelPart.Voice] },
+			    [EBodyModelPart.Head] = source[EBodyModelPart.Head],
+			    [EBodyModelPart.Body] = source[EBodyModelPart.Body],
+			    [EBodyModelPart.Feet] = source[EBodyModelPart.Feet],
+			    [EBodyModelPart.Hands] = source[EBodyModelPart.Hands],
+			    [EBodyModelPart.Voice] = source[EBodyModelPart.Voice],
 			};
 		}
 
-		public static Dictionary<EBodyModelPart, MongoID> GenerateDefaultCustomization()
+		public static Il2CppSystem.Collections.Generic.Dictionary<EBodyModelPart, MongoID> GenerateDefaultCustomization()
 		{
 			return new()
 			{
-			    { EBodyModelPart.Head, "6644d2da35d958070c02642c" },
-			    { EBodyModelPart.Body, "6644d2ffd85107e63500a61c" },
-			    { EBodyModelPart.Feet, "6644d32235d958070c02642e" },
-			    { EBodyModelPart.Hands, "5cc2e68f14c02e28b47de290" },
-			    { EBodyModelPart.Voice, "5fc613c80b735e7b024c76e2" },
+			    [EBodyModelPart.Head] = "6644d2da35d958070c02642c",
+			    [EBodyModelPart.Body] = "6644d2ffd85107e63500a61c",
+			    [EBodyModelPart.Feet] = "6644d32235d958070c02642e",
+			    [EBodyModelPart.Hands] = "5cc2e68f14c02e28b47de290",
+			    [EBodyModelPart.Voice] = "5fc613c80b735e7b024c76e2",
 			};
 		}
 
@@ -434,13 +456,13 @@ namespace SevenBoldPencil.TargetDummies
 			{
 				BodyParts = new()
 				{
-					{ EBodyPart.Head, NewBodyPartInfo(sourceBodyParts[EBodyPart.Head]) },
-					{ EBodyPart.Chest, NewBodyPartInfo(sourceBodyParts[EBodyPart.Chest]) },
-					{ EBodyPart.Stomach, NewBodyPartInfo(sourceBodyParts[EBodyPart.Stomach]) },
-					{ EBodyPart.LeftArm, NewBodyPartInfo(sourceBodyParts[EBodyPart.LeftArm]) },
-					{ EBodyPart.RightArm, NewBodyPartInfo(sourceBodyParts[EBodyPart.RightArm]) },
-					{ EBodyPart.LeftLeg, NewBodyPartInfo(sourceBodyParts[EBodyPart.LeftLeg]) },
-					{ EBodyPart.RightLeg, NewBodyPartInfo(sourceBodyParts[EBodyPart.RightLeg]) },
+					[EBodyPart.Head] = NewBodyPartInfo(sourceBodyParts[EBodyPart.Head]),
+					[EBodyPart.Chest] = NewBodyPartInfo(sourceBodyParts[EBodyPart.Chest]),
+					[EBodyPart.Stomach] = NewBodyPartInfo(sourceBodyParts[EBodyPart.Stomach]),
+					[EBodyPart.LeftArm] = NewBodyPartInfo(sourceBodyParts[EBodyPart.LeftArm]),
+					[EBodyPart.RightArm] = NewBodyPartInfo(sourceBodyParts[EBodyPart.RightArm]),
+					[EBodyPart.LeftLeg] = NewBodyPartInfo(sourceBodyParts[EBodyPart.LeftLeg]),
+					[EBodyPart.RightLeg] = NewBodyPartInfo(sourceBodyParts[EBodyPart.RightLeg]),
 				},
 				Energy = NewHealthValueInfo(source.Energy.Maximum),
 				Hydration = NewHealthValueInfo(source.Hydration.Maximum),
@@ -455,13 +477,13 @@ namespace SevenBoldPencil.TargetDummies
 			{
 				BodyParts = new()
 				{
-					{ EBodyPart.Head, NewBodyPartInfo(Mannequin_Health_Head.Value) },
-					{ EBodyPart.Chest, NewBodyPartInfo(Mannequin_Health_Chest.Value) },
-					{ EBodyPart.Stomach, NewBodyPartInfo(Mannequin_Health_Stomach.Value) },
-					{ EBodyPart.LeftArm, NewBodyPartInfo(Mannequin_Health_Arm.Value) },
-					{ EBodyPart.RightArm, NewBodyPartInfo(Mannequin_Health_Arm.Value) },
-					{ EBodyPart.LeftLeg, NewBodyPartInfo(Mannequin_Health_Leg.Value) },
-					{ EBodyPart.RightLeg, NewBodyPartInfo(Mannequin_Health_Leg.Value) },
+					[EBodyPart.Head] = NewBodyPartInfo(Mannequin_Health_Head.Value),
+					[EBodyPart.Chest] = NewBodyPartInfo(Mannequin_Health_Chest.Value),
+					[EBodyPart.Stomach] = NewBodyPartInfo(Mannequin_Health_Stomach.Value),
+					[EBodyPart.LeftArm] = NewBodyPartInfo(Mannequin_Health_Arm.Value),
+					[EBodyPart.RightArm] = NewBodyPartInfo(Mannequin_Health_Arm.Value),
+					[EBodyPart.LeftLeg] = NewBodyPartInfo(Mannequin_Health_Leg.Value),
+					[EBodyPart.RightLeg] = NewBodyPartInfo(Mannequin_Health_Leg.Value),
 				},
 				Energy = NewHealthValueInfo(100),
 				Hydration = NewHealthValueInfo(100),
@@ -500,10 +522,10 @@ namespace SevenBoldPencil.TargetDummies
 		    var equipment = MongoID.Generate(true);
 			return new()
 			{
-				_items =
-				[
+				_items = new FlatItem[]
+				{
 					new() { _id = equipment, _tpl = "55d7217a4bdc2d86028b456d" },
-				],
+				},
 				_equipmentId = equipment,
 			};
 		}
@@ -511,8 +533,9 @@ namespace SevenBoldPencil.TargetDummies
 		public async Task<Profile> GetBotProfile(IEftSession session, WildSpawnType botType)
 		{
 			var botProfileRequest = new CountTypeBotWave(1, botType, BotDifficulty.normal);
-			var profilesRequest = new List<CountTypeBotWave>(1) { botProfileRequest };
-			var profiles = await session.LoadBots(profilesRequest);
+			var profilesRequest = new Il2CppSystem.Collections.Generic.List<CountTypeBotWave>(1);
+			profilesRequest.Add(botProfileRequest);
+			var profiles = await session.LoadBots(profilesRequest).AsManaged();
 			if (profiles.Length > 0)
 			{
 				return profiles[0];
@@ -577,16 +600,11 @@ namespace SevenBoldPencil.TargetDummies
 
 				MannequinType.Partisan => WildSpawnType.bossPartisan,
 
-				MannequinType.BlackDivisionAssault => (WildSpawnType)848421,
-				MannequinType.BlackDivisionWedge => (WildSpawnType)848424,
-				MannequinType.BlackDivisionIcebreakerRaider => (WildSpawnType)848426,
+				MannequinType.BlackDivision => WildSpawnType.blackDivision,
+				MannequinType.BlackDivisionWedge => WildSpawnType.bossWedge,
 
-		        MannequinType.RuafRifleman => (WildSpawnType)848400,
-		        MannequinType.RuafSeniorRifleman => (WildSpawnType)848401,
-		        MannequinType.RuafAutorifleman => (WildSpawnType)848402,
-		        MannequinType.RuafMarksman => (WildSpawnType)848404,
-		        MannequinType.RuafMachinegunner => (WildSpawnType)848405,
-		        MannequinType.RemnantRifleman => (WildSpawnType)848406,
+				MannequinType.Ruaf => WildSpawnType.vsRF,
+				MannequinType.RuafSniper => WildSpawnType.vsRFSniper,
 
 		        MannequinType.UntarRifleman => (WildSpawnType)1170,
 		        MannequinType.UntarSquadLeader => (WildSpawnType)1171,
@@ -629,8 +647,8 @@ namespace SevenBoldPencil.TargetDummies
 				return;
 			}
 
-			StartCoroutine(FindAndDisableTargets(areaLevel.HighlightTransform));
-			StartCoroutine(SpawnInitialBots());
+			Runner.Run(FindAndDisableTargets(areaLevel.HighlightTransform));
+			Runner.Run(SpawnInitialBots());
 		}
 
 		public IEnumerator FindAndDisableTargets(Transform targetsRoot)
@@ -667,17 +685,19 @@ namespace SevenBoldPencil.TargetDummies
 			SpawnBot(farRight);
 		}
 
-		public void OnBotDeath(LocalPlayer bot)
+		public void OnBotDeath(IntPtr botPointer)
 		{
-			StartCoroutine(DespawnBotSpawnAnotherOne(bot));
+			Runner.Run(DespawnBotSpawnAnotherOne(botPointer));
 		}
 
-		public IEnumerator DespawnBotSpawnAnotherOne(LocalPlayer bot)
+		public IEnumerator DespawnBotSpawnAnotherOne(IntPtr botPointer)
 		{
-			if (!Mannequins.Remove(bot, out var mannequinData))
+			if (!Mannequins.Remove(botPointer, out var mannequin))
 			{
 				yield break;
 			}
+
+			var bot = mannequin.Player;
 
 			yield return new WaitForSeconds(0.5f);
 
@@ -686,15 +706,15 @@ namespace SevenBoldPencil.TargetDummies
 
 			yield return new WaitForSeconds(0.5f);
 
-			SpawnBot(mannequinData);
+			SpawnBot(mannequin.Data);
 		}
 
 		public void ClearBots()
 		{
-			foreach (var mannequin in Mannequins.Keys)
+			foreach (var mannequin in Mannequins.Values)
 			{
-				mannequin.Dispose();
-				AssetPoolObject.ReturnToPool(mannequin.gameObject, true);
+				mannequin.Player.Dispose();
+				AssetPoolObject.ReturnToPool(mannequin.Player.gameObject, true);
 			}
 			Mannequins.Clear();
 		}

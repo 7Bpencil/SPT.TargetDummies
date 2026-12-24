@@ -9,9 +9,10 @@ using Comfort.Common;
 using EFT;
 using EFT.Interactive;
 using EFT.Hideout;
-using System.Linq;
+using System;
 using System.Reflection;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Il2Cpp;
+using SPTushonka.Reflection.Patching;
 using HarmonyLib;
 using UnityEngine;
 
@@ -41,17 +42,18 @@ namespace SevenBoldPencil.TargetDummies
         [PatchPrefix]
         public static bool Prefix(GameWorld __instance)
 		{
-			if (__instance is not HideoutGameWorld)
+			if (!Plugin.IsHideoutWorld(__instance))
 			{
 				return true;
 			}
 
 			// quitting shooting range destroys all loot and corpses are considered loot too
-			foreach (var lootItem in __instance.LootList.OfType<LootItem>().ToArray<LootItem>())
+			foreach (var loot in __instance.LootList.ToManagedList())
 			{
-				if (lootItem is not Corpse)
+				var lootItem = loot?.TryCast<LootItem>();
+				if (lootItem != null && lootItem.TryCast<Corpse>() == null)
 				{
-					__instance.DestroyLoot(lootItem);
+					__instance.DestroyLoot(loot);
 				}
 			}
 
@@ -69,19 +71,22 @@ namespace SevenBoldPencil.TargetDummies
         [PatchPrefix]
         public static void Prefix(CorpseRagdoll __instance)
 		{
-			var gameWorld = Singleton<GameWorld>.Instance;
-			if (gameWorld is not HideoutGameWorld)
+			if (!Plugin.IsHideoutWorld(Singleton<GameWorld>.Instance))
 			{
 				return;
 			}
 
-			__instance._onRigidbodyStopped += () =>
+			var localPlayer = __instance._owner.GetComponent<LocalPlayer>();
+			if (localPlayer == null)
 			{
-				if (__instance._owner.TryGetComponent<LocalPlayer>(out var localPlayer))
-				{
-					Plugin.Instance.OnBotDeath(localPlayer);
-				}
-			};
+				return;
+			}
+
+			// capture only the pointer: capturing game objects here would make a reference cycle
+			// between the il2cpp and .NET heaps, which neither garbage collector can free
+			var botPointer = localPlayer.Pointer;
+			Il2CppSystem.Action onStopped = new Action(() => Plugin.Instance.OnBotDeath(botPointer));
+			__instance._onRigidbodyStopped = Il2CppSystem.Delegate.Combine(__instance._onRigidbodyStopped, onStopped).Cast<Il2CppSystem.Action>();
 		}
 	}
 
@@ -95,9 +100,10 @@ namespace SevenBoldPencil.TargetDummies
         }
 
         [PatchPrefix]
-        public static bool Prefix(HideoutArea ____area, Collider col)
+        public static bool Prefix(HideoutAreaTrigger __instance, Collider col)
 		{
-			if (____area == null)
+			var area = __instance._area;
+			if (area == null)
 			{
 				return false;
 			}
@@ -113,7 +119,7 @@ namespace SevenBoldPencil.TargetDummies
 				return false;
 			}
 
-			____area.Data.Template.AreaBehaviour.OnExitLocation();
+			area.Data.Template.AreaBehaviour.OnExitLocation();
 			return false;
 		}
 	}
@@ -129,6 +135,39 @@ namespace SevenBoldPencil.TargetDummies
         public static void Prefix()
 		{
 			Plugin.Instance.ClearBots();
+		}
+	}
+
+	// Since 5.0 every player needs CustomAudioSettings to be able to make voice sounds. For third person players
+	// the game creates them only if SpatialAudioSystem exists, and hideout doesn't have one, so bots are left with null.
+	// Any voice line then throws, and since the hurt voice line is played in the middle of damage calculation,
+	// damage never gets applied. So give bots the same settings main player has, they don't need SpatialAudioSystem
+	public class Patch_Player_SetCustomSettings : ModulePatch
+	{
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.Method(typeof(Player), nameof(Player.SetCustomSettings));
+        }
+
+        [PatchPostfix]
+        public static void Postfix(Player __instance)
+		{
+			if (__instance.CustomAudioSettings != null)
+			{
+				return;
+			}
+
+			if (!Plugin.IsHideoutWorld(__instance.GameWorld))
+			{
+				return;
+			}
+
+			if (!MonoBehaviourSingleton<BetterAudio>.Exist(out var betterAudio))
+			{
+				return;
+			}
+
+			__instance.CustomAudioSettings = new ClientPlayerCustomAudioSettings(betterAudio, __instance.Cast<IPlayer>());
 		}
 	}
 }
