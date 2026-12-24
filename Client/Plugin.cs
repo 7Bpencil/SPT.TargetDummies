@@ -89,16 +89,11 @@ namespace SevenBoldPencil.TargetDummies
 
 		Partisan,
 
-		BlackDivisionAssault,
+		BlackDivision,
 		BlackDivisionWedge,
-		BlackDivisionIcebreakerRaider,
 
-        RuafRifleman,
-        RuafSeniorRifleman,
-        RuafAutorifleman,
-        RuafMarksman,
-        RuafMachinegunner,
-        RemnantRifleman,
+		Ruaf,
+		RuafSniper,
 
         UntarRifleman,
         UntarSquadLeader,
@@ -117,17 +112,13 @@ namespace SevenBoldPencil.TargetDummies
 		MannequinData Data
 	);
 
-    [BepInPlugin("7Bpencil.TargetDummies", "7Bpencil.TargetDummies", "0.3.1")]
+    [BepInPlugin("7Bpencil.TargetDummies", "7Bpencil.TargetDummies", "1.0.0")]
 	[BepInDependency("com.sptushonka.core", BepInDependency.DependencyFlags.HardDependency)]
 	[BepInDependency("com.morebotsapi.tacticaltoaster", BepInDependency.DependencyFlags.SoftDependency)]
-	[BepInDependency(BlackDivisionGUID, BepInDependency.DependencyFlags.SoftDependency)]
-	[BepInDependency(RuafGUID, BepInDependency.DependencyFlags.SoftDependency)]
 	[BepInDependency(UntarGUID, BepInDependency.DependencyFlags.SoftDependency)]
     [BepInDependency("com.fika.core", BepInDependency.DependencyFlags.SoftDependency)]
     public class Plugin : BasePlugin
     {
-		public const string BlackDivisionGUID = "com.blackdiv.tacticaltoaster";
-		public const string RuafGUID = "com.ruafcomehome.tacticaltoaster";
 		public const string UntarGUID = "com.untargh.tacticaltoaster";
 
         public static Plugin Instance;
@@ -185,21 +176,6 @@ namespace SevenBoldPencil.TargetDummies
 
 			MissingTypes = new();
 
-			if (!IL2CPPChainloader.Instance.Plugins.ContainsKey(BlackDivisionGUID))
-			{
-				MissingTypes.Add(MannequinType.BlackDivisionAssault);
-				MissingTypes.Add(MannequinType.BlackDivisionWedge);
-				MissingTypes.Add(MannequinType.BlackDivisionIcebreakerRaider);
-			}
-			if (!IL2CPPChainloader.Instance.Plugins.ContainsKey(RuafGUID))
-			{
-		        MissingTypes.Add(MannequinType.RuafRifleman);
-		        MissingTypes.Add(MannequinType.RuafSeniorRifleman);
-		        MissingTypes.Add(MannequinType.RuafAutorifleman);
-		        MissingTypes.Add(MannequinType.RuafMarksman);
-		        MissingTypes.Add(MannequinType.RuafMachinegunner);
-		        MissingTypes.Add(MannequinType.RemnantRifleman);
-			}
 			if (!IL2CPPChainloader.Instance.Plugins.ContainsKey(UntarGUID))
 			{
 		        MissingTypes.Add(MannequinType.UntarRifleman);
@@ -624,16 +600,11 @@ namespace SevenBoldPencil.TargetDummies
 
 				MannequinType.Partisan => WildSpawnType.bossPartisan,
 
-				MannequinType.BlackDivisionAssault => (WildSpawnType)848421,
-				MannequinType.BlackDivisionWedge => (WildSpawnType)848424,
-				MannequinType.BlackDivisionIcebreakerRaider => (WildSpawnType)848426,
+				MannequinType.BlackDivision => WildSpawnType.blackDivision,
+				MannequinType.BlackDivisionWedge => WildSpawnType.bossWedge,
 
-		        MannequinType.RuafRifleman => (WildSpawnType)848400,
-		        MannequinType.RuafSeniorRifleman => (WildSpawnType)848401,
-		        MannequinType.RuafAutorifleman => (WildSpawnType)848402,
-		        MannequinType.RuafMarksman => (WildSpawnType)848404,
-		        MannequinType.RuafMachinegunner => (WildSpawnType)848405,
-		        MannequinType.RemnantRifleman => (WildSpawnType)848406,
+				MannequinType.Ruaf => WildSpawnType.vsRF,
+				MannequinType.RuafSniper => WildSpawnType.vsRFSniper,
 
 		        MannequinType.UntarRifleman => (WildSpawnType)1170,
 		        MannequinType.UntarSquadLeader => (WildSpawnType)1171,
