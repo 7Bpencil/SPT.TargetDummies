@@ -9,9 +9,10 @@ using Comfort.Common;
 using EFT;
 using EFT.Interactive;
 using EFT.Hideout;
+using System;
 using System.Linq;
 using System.Reflection;
-using SPT.Reflection.Patching;
+using SPTushonka.Reflection.Patching;
 using HarmonyLib;
 using UnityEngine;
 
@@ -41,7 +42,7 @@ namespace SevenBoldPencil.TargetDummies
         [PatchPrefix]
         public static bool Prefix(GameWorld __instance)
 		{
-			if (__instance is not HideoutGameWorld)
+			if (!Plugin.IsHideoutGame())
 			{
 				return true;
 			}
@@ -69,19 +70,18 @@ namespace SevenBoldPencil.TargetDummies
         [PatchPrefix]
         public static void Prefix(CorpseRagdoll __instance)
 		{
-			var gameWorld = Singleton<GameWorld>.Instance;
-			if (gameWorld is not HideoutGameWorld)
+			if (!Plugin.IsHideoutGame())
 			{
 				return;
 			}
 
-			__instance._onRigidbodyStopped += () =>
+			__instance._onRigidbodyStopped += new Action(() =>
 			{
 				if (__instance._owner.TryGetComponent<LocalPlayer>(out var localPlayer))
 				{
 					Plugin.Instance.OnBotDeath(localPlayer);
 				}
-			};
+			});
 		}
 	}
 
@@ -95,8 +95,9 @@ namespace SevenBoldPencil.TargetDummies
         }
 
         [PatchPrefix]
-        public static bool Prefix(HideoutArea ____area, Collider col)
+        public static bool Prefix(HideoutAreaTrigger __instance, Collider col)
 		{
+			var ____area = __instance._area;
 			if (____area == null)
 			{
 				return false;
@@ -129,6 +130,38 @@ namespace SevenBoldPencil.TargetDummies
         public static void Prefix()
 		{
 			Plugin.Instance.ClearBots();
+		}
+	}
+
+	// Hazeofdream:
+	// Since 5.0 every player needs CustomAudioSettings to be able to make voice sounds. For third person players
+	// the game creates them only if SpatialAudioSystem exists, and hideout doesn't have one, so bots are left with null.
+	// Any voice line then throws, and since the hurt voice line is played in the middle of damage calculation,
+	// damage never gets applied. So give bots the same settings main player has, they don't need SpatialAudioSystem
+	public class Patch_Player_SetCustomSettings : ModulePatch
+	{
+        protected override MethodBase GetTargetMethod()
+        {
+            return AccessTools.Method(typeof(Player), nameof(Player.SetCustomSettings));
+        }
+
+        [PatchPostfix]
+        public static void Postfix(Player __instance)
+		{
+			if (__instance.CustomAudioSettings != null)
+			{
+				return;
+			}
+			if (!Plugin.IsHideoutGame())
+			{
+				return;
+			}
+			if (!MonoBehaviourSingleton<BetterAudio>.Exist(out var betterAudio))
+			{
+				return;
+			}
+
+			__instance.CustomAudioSettings = new ClientPlayerCustomAudioSettings(betterAudio, __instance.Cast<IPlayer>());
 		}
 	}
 }
